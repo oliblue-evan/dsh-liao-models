@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Model Menu Organizer",
-    "description": "Browse models by provider and family, search globally, sort, manage pins, aliases, visibility and tested-availability dots; includes live settings preview and model management."
+    "description": "Browse models by provider and family, search globally, sort, manage pins, aliases, visibility and tested-availability dots; includes live settings preview and model management.",
+    "detail": "docs/detail.en.md"
   }
 }

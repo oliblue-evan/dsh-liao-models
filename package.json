@@ -20,7 +20,11 @@
     "assets",
     "README.md",
     "LICENSE",
-    "dsh-plugin.naming.json"
+    "dsh-plugin.naming.json",
+    "docs/detail.zh.md",
+    "docs/detail.en.md",
+    "docs/preview.zh.svg",
+    "docs/preview.en.svg"
   ],
   "license": "MIT",
   "repository": {
