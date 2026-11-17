@@ -73,7 +73,7 @@ window.__ModuleLoader__.load({
     // ─────────────────────────────────────────────────────────────────────
 
     /** 偏好数据的版本号；字段语义变化时递增，旧数据按版本迁移。 */
-    const STATE_VERSION = 6;
+    const STATE_VERSION = 7;
     /** 默认交互模式：悬浮展开。 */
     const DEFAULT_MODE = 'hover';
     /** 仅保留悬浮展开；旧 panel/list 偏好规范化为 hover。 */
@@ -92,7 +92,11 @@ window.__ModuleLoader__.load({
       density: 'standard', panelWidth: 360, panelHeight: 70, openOn: 'hover', hoverDelay: 0,
       searchScope: 'last', reopen: 'continue', seriesState: 'remember',
       showFavorites: true, showRecents: true, recentCount: 8, sortMode: 'shared',
+      // v7+：是否在模型行上显示「实测可用性」圆点（绿=可用 / 红=不可用 / 无=未检测）。
+      showAvailability: true,
     };
+    /** 可用性标记的合法取值；缺省（不在映射里）表示**未检测**，不是「可用」。 */
+    const AVAIL_VALUES = ['ok', 'bad'];
     const SORT_ORDERS = ['default', 'name', 'price-asc', 'price-desc'];
     function browsePreferences(source) {
       const result = {};
@@ -128,6 +132,9 @@ window.__ModuleLoader__.load({
       }
       for (const name of ['favorites', 'recents', 'hidden']) if (!Array.isArray(value[name]) || !value[name].every(validKey)) throw new Error('backup records');
       if (!value.aliases || typeof value.aliases !== 'object' || Array.isArray(value.aliases) || !Object.entries(value.aliases).every(([key, alias]) => validKey(key) && typeof alias === 'string')) throw new Error('backup aliases');
+      // availability 是 v7 新增字段：老备份没有它也应能导入（缺失即「无标记」）。
+      if (value.availability != null && (typeof value.availability !== 'object' || Array.isArray(value.availability)
+        || !Object.entries(value.availability).every(([key, flag]) => validKey(key) && AVAIL_VALUES.includes(flag)))) throw new Error('backup availability');
       return normalizeState(value);
     }
     function mergePreferenceBackup(current, incoming, mode) {
@@ -136,10 +143,13 @@ window.__ModuleLoader__.load({
       // Local visibility and aliases win conflicts. Display choices remain local on merge.
       const known = new Set(local.favorites.concat(local.recents, Object.keys(local.aliases)));
       const hidden = coerceStringArray(local.hidden.concat(next.hidden.filter(key => !known.has(key))), 0);
+      // 可用性是**外部事实**（别人实测的结果），与显示偏好不同：
+      // 本机没记过的直接采用，本机记过的保留——本机更新。
+      const availability = Object.assign({}, next.availability, local.availability);
       return normalizeState(Object.assign({}, local, {
         favorites: coerceStringArray(local.favorites.concat(next.favorites), FAVORITES_CAP).filter(key => !hidden.includes(key)),
         recents: coerceStringArray(local.recents.concat(next.recents), RECENTS_CAP),
-        aliases: Object.assign({}, next.aliases, local.aliases), hidden,
+        aliases: Object.assign({}, next.aliases, local.aliases), hidden, availability,
         collapsedSeries: coerceStringArray(local.collapsedSeries.concat(next.collapsedSeries), 256),
       }));
     }
@@ -172,8 +182,11 @@ window.__ModuleLoader__.load({
         if (target !== key) aliases[target] = base.aliases[key];
       }
       for (const key of Object.keys(base.aliases)) if (remap(key) === key) aliases[key] = base.aliases[key];
+      const availability = {};
+      for (const key of Object.keys(base.availability)) availability[remap(key)] = base.availability[key];
       return normalizeState(Object.assign({}, base, {
         favorites: base.favorites.map(remap), recents: base.recents.map(remap), hidden: base.hidden.map(remap), aliases: aliases,
+        availability: availability,
       }));
     }
 
@@ -215,6 +228,7 @@ window.__ModuleLoader__.load({
         recents: [],
         aliases: {},
         hidden: [],
+        availability: {},
         // v3+ 设置页偏好（见插件管理页的 bundle 设置卡）。
         fontSize: DEFAULT_FONT_SIZE,
         groupSeries: true,
@@ -235,17 +249,18 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 重置**用户数据**（置顶/最近/别名/隐藏/折叠），保留模式与设置页偏好。
+     * 重置**用户数据**（置顶/最近/别名/隐藏/可用性标记/折叠），保留模式与设置页偏好。
      *
      * 设置页的「清空」按钮用；不清 mode/fontSize —— 那是用户
      * 刚配置的偏好，一键清空数据不该顺手改掉设置。
+     * 可用性标记属于「记录」所以一并清掉（页内有撤销）。
      *
      * @param {unknown} state - 当前状态。
      * @returns {ReturnType<typeof emptyState>} 清空后的状态。
      */
     function resetUserData(state) {
       const base = normalizeState(state);
-      return Object.assign({}, base, { favorites: [], recents: [], aliases: {}, hidden: [], collapsedSeries: [] });
+      return Object.assign({}, base, { favorites: [], recents: [], aliases: {}, hidden: [], availability: {}, collapsedSeries: [] });
     }
 
     /**
@@ -289,6 +304,31 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 把任意输入洗成「键 → 可用性标记」映射。
+     *
+     * 只认 `ok` / `bad` 两个值；**不在映射里就是「未检测」**，
+     * 因此绝不能把缺失项补成 `ok`——那会把一个从没试过的模型显示成可用。
+     *
+     * @param {unknown} value - 任意输入。
+     * @param {(key:string)=>string} remap - 键迁移函数（v1 兼容用）。
+     * @returns {Record<string,string>} 清洗后的映射。
+     */
+    function coerceAvailabilityMap(value, remap) {
+      const out = {};
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return out;
+      const keys = Object.keys(value);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const raw = value[key];
+        if (typeof raw !== 'string') continue;
+        const flag = raw.trim();
+        if (AVAIL_VALUES.indexOf(flag) < 0) continue;
+        out[remap(key)] = flag;
+      }
+      return out;
+    }
+
+    /**
      * 容忍式反序列化：接受对象或 JSON 字符串，任何坏数据都退化为该字段的默认值。
      *
      * 这条刻意不做「校验失败就整体丢弃」——用户存了半条偏好也不该让插件失灵；
@@ -327,6 +367,7 @@ window.__ModuleLoader__.load({
       } else {
         for (const key in rawAliases) aliases[key] = rawAliases[key];
       }
+      const availability = coerceAvailabilityMap(source.availability, migrate);
       return {
         version: STATE_VERSION,
         mode: isMode(source.mode) ? source.mode : DEFAULT_MODE,
@@ -334,6 +375,7 @@ window.__ModuleLoader__.load({
         recents: recents,
         aliases: aliases,
         hidden: hidden,
+        availability: availability,
         // v3+ 设置字段：缺省时补默认值（老数据没有这些项也照常工作）。
         fontSize: coerceFontSize(source.fontSize),
         groupSeries: source.groupSeries !== false,
@@ -615,6 +657,10 @@ window.__ModuleLoader__.load({
     const COLLAPSED_ATTR = 'data-mo-collapsed';
     /** 隐藏单个模型的标记。 */
     const HIDDEN_ATTR = 'data-mo-hidden';
+    /** 可用性圆点（原生行用伪元素画，避免往内核 React 节点里塞子元素）。 */
+    const AVAIL_ATTR = 'data-mo-avail';
+    /** 圆点槽位总开关：当前目录里确实有标记时才打开（见样式注释）。 */
+    const AVAIL_MODE_ATTR = 'data-mo-avail-mode';
     /** 样式表所有者令牌属性：dispose 只在令牌属于自己时才删样式（防 HMR 误删活实例）。 */
     const STYLE_OWNER_ATTR = 'data-mo-style-owner';
     /** 面板根节点 id。 */
@@ -868,6 +914,23 @@ window.__ModuleLoader__.load({
         scope + ' section[role="group"][' + COLLAPSED_ATTR + '] > button[role="menuitemradio"]{display:none !important;}',
         // 被用户隐藏的模型：任何模式下都不出现
         scope + ' button[role="menuitemradio"][' + HIDDEN_ATTR + ']{display:none !important;}',
+        // ── 可用性圆点（原生行）──
+        // 内核行是 flex（optionCopy 占 flex:1），用 ::before 在名字前画点，
+        // 不往 React 管的节点里塞子元素，也不会挤掉右侧的选中勾。
+        //
+        // 【槽位要么全有、要么全无】只在「被标记的行」上多出 7px，同一来源里
+        // 有点与没点的行文字就会左右错开，看着像排版坏了；而只要一个都没标记，
+        // 就不该给原生菜单凭空加一层缩进。所以槽位挂在 data-mo-avail-mode 上，
+        // 由 applyAvailMode() 在「当前目录里确实有标记」时才打开。
+        scope + '[' + AVAIL_MODE_ATTR + '] button[role="menuitemradio"]::before{',
+        'content:"";flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:transparent;',
+        '}',
+        scope + '[' + AVAIL_MODE_ATTR + '] button[role="menuitemradio"][' + AVAIL_ATTR + '="ok"]::before{',
+        'background:var(--dsw-alias-state-success-primary,#16a34a);',
+        '}',
+        scope + '[' + AVAIL_MODE_ATTR + '] button[role="menuitemradio"][' + AVAIL_ATTR + '="bad"]::before{',
+        'background:var(--dsw-alias-state-error-primary,#dc2626);',
+        '}',
         scope + ' section[data-mo-provider-filtered]{display:none !important;}',
         scope + '[data-mo-empty-providers]::after{content:"没有匹配的厂商";display:block;padding:18px 12px;font-size:13px;color:var(--dsw-alias-label-tertiary,#9aa0a8);}',
         // ── 插件自建侧边面板 ──
@@ -976,6 +1039,13 @@ window.__ModuleLoader__.load({
         '#' + PANEL_ID + ' .mo-model-line:hover .mo-quick-pin,#' + PANEL_ID + ' .mo-model-line:focus-within .mo-quick-pin,#' + PANEL_ID + ' .mo-quick-pin[data-on="1"]{opacity:1;}',
         '@media (hover:none){#' + PANEL_ID + ' .mo-quick-pin{opacity:1;}}',
         '#' + PANEL_ID + ' .mo-count{font-size:.82em;font-variant-numeric:tabular-nums;padding:1px 6px;border-radius:5px;color:var(--dsw-alias-label-tertiary,#9aa0a8);background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1));}',
+        // ── 可用性圆点（面板自建行）──
+        // 槽位由面板的 data-mo-avail-mode 统一决定（见 renderPanel）：整表要么都有
+        // 7px 槽、要么都不渲染 —— 只给被标记的行插元素会让有/无标记的行文字错开，
+        // 而用 CSS 把宽度归零也不行（flex gap 仍会撑开），所以未启用时干脆不渲染。
+        '#' + PANEL_ID + ' .mo-avail{flex:0 0 auto;width:7px;height:7px;border-radius:50%;}',
+        '#' + PANEL_ID + ' .mo-avail[data-avail="ok"]{background:var(--dsw-alias-state-success-primary,#16a34a);}',
+        '#' + PANEL_ID + ' .mo-avail[data-avail="bad"]{background:var(--dsw-alias-state-error-primary,#dc2626);}',
         '#' + PANEL_ID + ' .mo-chevron{color:var(--dsw-alias-label-tertiary,#9aa0a8);width:14px;height:14px;}',
         // 不可用（内核忙）：降低不透明度 + 不显示手型光标，并去掉 hover 高亮 ——
         // 让「现在点不了」肉眼可见，而不是点了毫无反应。
@@ -1393,6 +1463,8 @@ window.__ModuleLoader__.load({
       let providerQuery = '';
       let editingAlias = null;
       let manageFilter = 'all';
+      /** 本轮面板是否渲染圆点槽位（renderPanelInner 计算，modelRow 读取）。 */
+      let availSlotOn = false;
       let searchAll = false;
       const viewMemory = new Map();
       const seriesOverrides = new Map();
@@ -1579,7 +1651,13 @@ window.__ModuleLoader__.load({
         return true;
       }
 
-      /** 把某个模型键的隐藏状态同步到原生按钮属性。 */
+      /**
+       * 把某个模型键的隐藏状态与可用性标记同步到原生按钮属性。
+       *
+       * 两条都走「属性 + CSS」，不往内核 React 节点里插子元素；
+       * 所有会改动这两条的路径（enhance / 键盘临时摘除 / 隐藏切换 / 偏好广播）
+       * 都汇聚到这里，所以标记与偏好不会漂。
+       */
       function applyHiddenFlags(snapshot) {
         for (let i = 0; i < snapshot.providers.length; i++) {
           const items = snapshot.providers[i].items;
@@ -1589,7 +1667,40 @@ window.__ModuleLoader__.load({
             mark(button);
             if (hidden) button.setAttribute(HIDDEN_ATTR, '1');
             else button.removeAttribute(HIDDEN_ATTR);
+            // 未检测（映射里没有）必须**不写属性**：把没试过的模型显示成绿点，
+            // 比显示成红点更容易骗人。
+            const avail = state.availability[items[j].key];
+            if (state.showAvailability && (avail === 'ok' || avail === 'bad')) button.setAttribute(AVAIL_ATTR, avail);
+            else button.removeAttribute(AVAIL_ATTR);
           }
+        }
+        applyAvailMode(snapshot);
+      }
+
+      /**
+       * 圆点槽位开关：只有当前目录里**确实有标记**时，才给原生行预留 7px 槽位。
+       *
+       * 不这么做的话会有两种错：只给被标记的行加宽度 → 同源内有/无标记的行文字错开；
+       * 无条件给所有行加 → 一个标记都没有时，原生菜单凭空多一层缩进。
+       */
+      function applyAvailMode(snapshot) {
+        if (menuEl === null) return;
+        const surface = closest('[data-menu-material]', menuEl) || menuEl;
+        let any = false;
+        if (state.showAvailability) {
+          for (let i = 0; i < snapshot.providers.length && !any; i++) {
+            const items = snapshot.providers[i].items;
+            for (let j = 0; j < items.length; j++) {
+              const flag = state.availability[items[j].key];
+              if (flag === 'ok' || flag === 'bad') { any = true; break; }
+            }
+          }
+        }
+        for (const node of [surface, menuEl]) {
+          if (node === null) continue;
+          mark(node);
+          if (any) node.setAttribute(AVAIL_MODE_ATTR, '1');
+          else node.removeAttribute(AVAIL_MODE_ATTR);
         }
       }
 
@@ -1611,7 +1722,15 @@ window.__ModuleLoader__.load({
             // 计数，一个「所有模型都被隐藏」的来源会显示 (2) 却展开后空无一物。
             // 用 state.hidden 而不是 data-mo-hidden：键盘/搜索模式会**临时**摘掉标记，
             // 此处若读属性会得到忽大忽小的错数；偏好表才是稳定真相。
-            if (state.hidden.indexOf(modelKey(label, modelNameOf(buttons[j]))) < 0) visible += 1;
+            //
+            // 【键必须与写隐藏时同源】state.hidden 落盘的是 ["id",来源,模型] 三元组
+            // （见 snapshotOf / applyHiddenFlags），而 modelKey(label, 显示名) 是**二元组**。
+            // 拿二元组去 indexOf 三元组表**永远不命中**，visible 于是恒等于 buttons.length ——
+            // 用户隐藏了模型，来源标题的数字却纹丝不动，看起来像隐藏没生效。
+            // 这里复用 buttonIdentities（与 markersIntact 同一套解析），缺少目录时才回退。
+            const identity = buttonIdentities.get(buttons[j]);
+            const key = identity ? identity.key : modelKey(label, modelNameOf(buttons[j]));
+            if (state.hidden.indexOf(key) < 0) visible += 1;
           }
           mark(section);
           mark(heading);
@@ -1784,6 +1903,19 @@ window.__ModuleLoader__.load({
           actions.push(el(doc, 'button', {
             class: 'mo-btn mo-rename', type: 'button', text: '改名', title: '编辑别名', 'data-act': 'edit-alias', 'data-key': entry.key,
           }));
+          // 手动标记可用性：三态循环（未检测 → 可用 → 不可用 → 未检测）。
+          // 不受圆点开关影响 —— 开关只管**显示**，这里管的是**数据**，
+          // 关掉显示时也得能把某个模型改回「未检测」。
+          const markAvail = state.availability[entry.key];
+          const nextAvail = markAvail === 'ok' ? 'bad' : markAvail === 'bad' ? '' : 'ok';
+          const availText = markAvail === 'ok' ? '可用' : markAvail === 'bad' ? '不可用' : '标可用';
+          actions.push(el(doc, 'button', {
+            class: 'mo-btn mo-rename mo-availbtn', type: 'button', text: availText,
+            'data-avail-state': markAvail === 'ok' || markAvail === 'bad' ? markAvail : 'none',
+            title: '实测可用性：' + (markAvail === 'ok' ? '可用' : markAvail === 'bad' ? '不可用' : '未检测') + '（点击改为「'
+              + (nextAvail === 'ok' ? '可用' : nextAvail === 'bad' ? '不可用' : '未检测') + '」）',
+            'aria-label': '标记 ' + entry.label + ' 的实测可用性', 'data-act': 'mark-avail', 'data-key': entry.key,
+          }));
           actions.push(el(doc, 'button', {
             class: 'mo-btn' + (entry.hidden ? ' mo-restore' : ' mo-iconbtn'), type: 'button', title: entry.hidden ? '恢复显示' : '隐藏这个模型',
             'aria-label': (entry.hidden ? '恢复 ' : '隐藏 ') + entry.label, 'data-act': entry.hidden ? 'unhide' : 'hide', 'data-key': entry.key,
@@ -1792,8 +1924,18 @@ window.__ModuleLoader__.load({
         const subParts = [];
         if (openProvider === null && !groupedProvider) subParts.push(entry.provider);
         const sub = subParts.join(' · ');
+        // 可用性圆点：与原生行同一套语义（绿=实测可用 / 红=实测不可用 / 无=未检测）。
+        // 直接读 state 而不是从 entry 透传：标记变更只经 saveState→renderPanel 这条链，
+        // 少一处要记得同步的中间结构。
+        // 槽位**始终渲染**（未标记时 data-avail="none"，宽度由面板的
+        // data-mo-avail-mode 决定），否则有点与没点的行文字会左右错开。
+        const avail = state.showAvailability ? state.availability[entry.key] : '';
+        const availDot = availSlotOn
+          ? el(doc, 'span', { class: 'mo-avail', 'data-avail': avail === 'ok' || avail === 'bad' ? avail : 'none',
+              'aria-hidden': 'true', title: avail === 'ok' ? '实测可用' : avail === 'bad' ? '实测不可用' : '未检测' })
+          : null;
         const main = el(doc, 'div', { class: 'mo-row-main' }, [
-          el(doc, 'span', { class: 'mo-label-line' }, [el(doc, 'span', { class: 'mo-row-name', text: entry.label }),
+          el(doc, 'span', { class: 'mo-label-line' }, [availDot, el(doc, 'span', { class: 'mo-row-name', text: entry.label }),
             entry.label !== entry.name ? el(doc, 'span', { class: 'mo-alias-mark', text: '✎', title: '自定义名称', 'aria-label': '自定义名称' }) : null]),
           sub === '' ? null : el(doc, 'span', { class: 'mo-row-sub', text: sub }),
         ]);
@@ -1891,6 +2033,9 @@ window.__ModuleLoader__.load({
         panel.style.width = state.panelWidth + 'px';
         panel.style.maxHeight = state.panelHeight + 'vh';
         panel.setAttribute('data-density', state.density);
+        // 圆点开关要立刻反映到**已打开的原生菜单**：否则关掉开关后，
+        // 菜单要等到下次重开才更新，看起来像开关没生效。
+        if (menuEl !== null) applyHiddenFlags(snapshotOf(menuEl));
         if (!panel.hidden) renderPanel();
       }
 
@@ -1929,6 +2074,12 @@ window.__ModuleLoader__.load({
         const normalized = normalizeQuery(query);
         const scopeItems = snapshot.providers.filter(function (provider) { return openProvider === null || searchAll || provider.label === openProvider; }).flatMap(function (provider) { return provider.items; });
         const hiddenCount = scopeItems.filter(function (item) { return state.hidden.indexOf(item.key) >= 0; }).length;
+        // 面板圆点槽位：整表统一。有任一标记才渲染，避免有/无标记的行文字错开。
+        availSlotOn = state.showAvailability && scopeItems.some(function (item) {
+          const flag = state.availability[item.key];
+          return flag === 'ok' || flag === 'bad';
+        });
+        if (availSlotOn) panel.setAttribute(AVAIL_MODE_ATTR, '1'); else panel.removeAttribute(AVAIL_MODE_ATTR);
         const viewKey = JSON.stringify([managing, openProviderIdentity, openProvider, searchAll, normalized, manageFilter, state.sortOrder, state.providerSorts, state.sortMode, state.groupSeries]);
         const scrollTop = viewKey === previousView ? listEl.scrollTop : 0;
         previousView = viewKey;
@@ -2166,6 +2317,8 @@ window.__ModuleLoader__.load({
         if (sections.length === 0) return false;
         /** 文档里当前存在的模型键 → 其行是否带隐藏标记。 */
         const present = {};
+        /** 文档里当前存在的模型键 → 其行是否带正确的可用性圆点。 */
+        const presentAvail = {};
         for (let i = 0; i < sections.length; i++) {
           const section = sections[i];
           if (section.getAttribute(SECTION_ATTR) !== '1') return false;
@@ -2175,11 +2328,13 @@ window.__ModuleLoader__.load({
           // ★ 隐藏标记也必须核对。
           //   React 按 key 复用/替换行节点时，新节点上没有我们的 data-mo-hidden，
           //   而视图签名只统计「每组几条」，替换前后完全一样 → 曾导致隐藏的模型又冒出来。
+          //   圆点同一条链路：换上去的新节点没有 data-mo-avail，不核对就会静默丢标记。
           const label = providerLabelOf(section);
           const buttons = itemsOf(section);
           for (let j = 0; j < buttons.length; j++) {
-            present[(buttonIdentities.get(buttons[j]) || { key: modelKey(label, modelNameOf(buttons[j])) }).key] =
-              buttons[j].getAttribute(HIDDEN_ATTR) === '1';
+            const key = (buttonIdentities.get(buttons[j]) || { key: modelKey(label, modelNameOf(buttons[j])) }).key;
+            present[key] = buttons[j].getAttribute(HIDDEN_ATTR) === '1';
+            presentAvail[key] = buttons[j].getAttribute(AVAIL_ATTR) || '';
           }
         }
         // 不变式：**文档里存在的**模型，其隐藏标记必须与偏好一致。
@@ -2192,6 +2347,9 @@ window.__ModuleLoader__.load({
         for (const key in present) {
           const shouldHide = state.hidden.indexOf(key) >= 0;
           if (present[key] !== shouldHide) return false;
+          const wantAvail = state.showAvailability && (state.availability[key] === 'ok' || state.availability[key] === 'bad')
+            ? state.availability[key] : '';
+          if (presentAvail[key] !== wantAvail) return false;
         }
         return true;
       }
@@ -2226,6 +2384,8 @@ window.__ModuleLoader__.load({
           node.removeAttribute(SECTION_ATTR);
           node.removeAttribute(COLLAPSED_ATTR);
           node.removeAttribute(HIDDEN_ATTR);
+          node.removeAttribute(AVAIL_ATTR);
+          node.removeAttribute(AVAIL_MODE_ATTR);
           node.removeAttribute('data-mo-badge');
           node.removeAttribute('data-mo-current');
           node.removeAttribute('data-mo-provider-filtered');
@@ -2544,6 +2704,25 @@ window.__ModuleLoader__.load({
           }
           return;
         }
+        if (act === 'mark-avail') {
+          const restoreFocus = actNode === doc.activeElement;
+          const current = state.availability[key];
+          // 三态循环：未检测 → 可用 → 不可用 → 未检测（删键，而不是存 ''）。
+          // 删键很重要：normalizeState 只认 ok/bad，留空串会被直接丢掉，
+          // 但显式 delete 才让「未检测」在导出备份里也不留残迹。
+          if (current === 'ok') state.availability[key] = 'bad';
+          else if (current === 'bad') delete state.availability[key];
+          else state.availability[key] = 'ok';
+          saveState();
+          // 原生菜单的圆点与面板行是两套 DOM，必须一起刷。
+          if (menuEl !== null) applyHiddenFlags(snapshotOf(menuEl));
+          renderPanel();
+          if (restoreFocus) {
+            const buttons = panel.querySelectorAll('[data-act="mark-avail"]');
+            for (let i = 0; i < buttons.length; i++) if (buttons[i].getAttribute('data-key') === key) { buttons[i].focus({ preventScroll: true }); break; }
+          }
+          return;
+        }
         if (act === 'hide') {
           state.hidden = toggleInList(state.hidden, key, 0);
           state.favorites = removeFromList(state.favorites, key);
@@ -2818,13 +2997,13 @@ window.__ModuleLoader__.load({
       "settings.backup": "备份与迁移",
       "settings.export": "导出偏好",
       "settings.import": "导入偏好",
-      "settings.backupHint": "备份包含显示设置、置顶、最近、别名、隐藏、折叠记录及厂商排序，不包含账号密钥。",
+      "settings.backupHint": "备份包含显示设置、置顶、最近、别名、隐藏、可用性标记、折叠记录及厂商排序，不包含账号密钥。",
       "settings.importMode": "导入方式",
       "settings.merge": "合并记录（保留本机显示设置）",
       "settings.replace": "替换全部偏好与记录",
       "settings.importPreview": "待导入备份",
       "settings.importPreferences": "备份中的显示与浏览设置",
-      "settings.importSummary": "置顶 {pins} · 最近 {recents} · 别名 {aliases} · 隐藏 {hidden} · 折叠 {collapsed} · 厂商排序 {sorts}",
+      "settings.importSummary": "置顶 {pins} · 最近 {recents} · 别名 {aliases} · 隐藏 {hidden} · 可用性 {avail} · 折叠 {collapsed} · 厂商排序 {sorts}",
       "settings.importApply": "确认导入",
       "settings.imported": "偏好已导入；离开本页前且没有后续修改时可撤销。",
       "settings.importUndo": "撤销导入",
@@ -2896,6 +3075,10 @@ window.__ModuleLoader__.load({
       "settings.browse": "浏览与排序",
       "settings.series": "按模型系列分组",
       "settings.seriesHint": "系列可折叠；搜索时自动展开，别名不改变归属。",
+      "settings.availability": "显示可用性圆点",
+      "settings.availabilityHint": "绿点＝实测可用，红点＝实测不可用，无点＝未检测。标记由你或导入的记录提供，插件不会自行联网探测。在「整理」视图里可逐个标记。",
+      "settings.availOk": "可用",
+      "settings.availBad": "不可用",
       "settings.sort": "模型排序",
       "settings.sortHint": "排序作用在组内；未知倍率放最后，倍率不等同实际费用。",
       "settings.default": "默认顺序",
@@ -2951,13 +3134,13 @@ window.__ModuleLoader__.load({
       "settings.backup": "Backup and transfer",
       "settings.export": "Export preferences",
       "settings.import": "Import preferences",
-      "settings.backupHint": "Includes display settings, pins, recents, aliases, hidden models, collapsed families and provider orders. No account credentials.",
+      "settings.backupHint": "Includes display settings, pins, recents, aliases, hidden models, availability marks, collapsed families and provider orders. No account credentials.",
       "settings.importMode": "Import mode",
       "settings.merge": "Merge records (keep local display settings)",
       "settings.replace": "Replace all preferences and records",
       "settings.importPreview": "Backup to import",
       "settings.importPreferences": "Display and browsing settings in backup",
-      "settings.importSummary": "Pins {pins} · Recents {recents} · Aliases {aliases} · Hidden {hidden} · Collapsed {collapsed} · Provider orders {sorts}",
+      "settings.importSummary": "Pins {pins} · Recents {recents} · Aliases {aliases} · Hidden {hidden} · Availability {avail} · Collapsed {collapsed} · Provider orders {sorts}",
       "settings.importApply": "Confirm import",
       "settings.imported": "Preferences imported. Undo is available before leaving, unless you make further changes.",
       "settings.importUndo": "Undo import",
@@ -3029,6 +3212,10 @@ window.__ModuleLoader__.load({
       "settings.browse": "Browsing and sorting",
       "settings.series": "Group models by family",
       "settings.seriesHint": "Collapse families; searching reveals matches. Aliases keep their family.",
+      "settings.availability": "Show availability dots",
+      "settings.availabilityHint": "Green dot = tested working, red dot = tested broken, no dot = untested. Marks come from you or an imported record; the plugin never probes the network. Mark models individually in the Organize view.",
+      "settings.availOk": "Working",
+      "settings.availBad": "Broken",
       "settings.sort": "Model sorting",
       "settings.sortHint": "Sort within groups. Unknown multipliers come last; multipliers are not actual fees.",
       "settings.default": "Default order",
@@ -3243,7 +3430,7 @@ window.__ModuleLoader__.load({
         const anchor = organizeRef.current;
         return function () { if (settingsManager) settingsManager.close(anchor); };
       }, []);
-      const hasRecords = settings.favorites.length + settings.recents.length + settings.hidden.length + Object.keys(settings.aliases).length + settings.collapsedSeries.length > 0;
+      const hasRecords = settings.favorites.length + settings.recents.length + settings.hidden.length + Object.keys(settings.aliases).length + Object.keys(settings.availability).length + settings.collapsedSeries.length > 0;
       // 清空后如果用户在菜单中建立了新记录，不再用旧快照覆盖新选择。
       useEffect(function () {
         if (hasRecords && backup) { setBackup(null); setNotice(''); }
@@ -3265,19 +3452,24 @@ window.__ModuleLoader__.load({
       const undo = function () {
         if (!backup) return;
         const current = readState();
-        if (current.favorites.length + current.recents.length + current.hidden.length + Object.keys(current.aliases).length + current.collapsedSeries.length > 0) {
+        if (current.favorites.length + current.recents.length + current.hidden.length + Object.keys(current.aliases).length + Object.keys(current.availability).length + current.collapsedSeries.length > 0) {
           setBackup(null);
           return;
         }
         writeState(Object.assign({}, current, {
-          favorites: backup.favorites, recents: backup.recents, hidden: backup.hidden, aliases: backup.aliases, collapsedSeries: backup.collapsedSeries,
+          favorites: backup.favorites, recents: backup.recents, hidden: backup.hidden, aliases: backup.aliases,
+          availability: backup.availability, collapsedSeries: backup.collapsedSeries,
         }));
         setBackup(null);
         setNotice('settings.restored');
       };
+      const availFlags = Object.keys(settings.availability);
       const stats = [
         ['settings.pins', settings.favorites.length], ['settings.recents', settings.recents.length],
         ['settings.aliases', Object.keys(settings.aliases).length], ['settings.hidden', settings.hidden.length],
+        // 分色计数：光看总数分不清「多少能用、多少确认不能用」。
+        ['settings.availOk', availFlags.filter(key => settings.availability[key] === 'ok').length],
+        ['settings.availBad', availFlags.filter(key => settings.availability[key] === 'bad').length],
       ];
       const examples = [
         { key: 'flash', name: 'DeepSeek-V4.1-Flash · x0.11', modelId: 'deepseek-v4.1-flash', label: 'DeepSeek-V4.1-Flash · x0.11' },
@@ -3358,7 +3550,9 @@ window.__ModuleLoader__.load({
               h('div', { className: 'mo-options', role: 'group', 'aria-label': t('settings.fontSize') },
                 ...FONT_SIZES.map((size, index) => h('button', { key: size, type: 'button', 'aria-label': String(size), 'aria-pressed': settings.fontSize === size,
                   onClick: () => updateSettings({ fontSize: size }) }, h('span', null, t('settings.' + ['small', 'medium', 'large'][index])), h('small', null, String(size)))))), selectControl('density'), h('div', { className: 'mo-form-row' }, h('span', { className: 'mo-control-label', title: t('settings.seriesHint') }, t('settings.series')),
-            h('button', { type: 'button', className: 'mo-switch', role: 'switch', 'aria-label': t('settings.series'), 'aria-checked': settings.groupSeries, onClick: () => updateSettings({ groupSeries: !settings.groupSeries }) })), sortControl)),
+            h('button', { type: 'button', className: 'mo-switch', role: 'switch', 'aria-label': t('settings.series'), 'aria-checked': settings.groupSeries, onClick: () => updateSettings({ groupSeries: !settings.groupSeries }) })),
+          h('div', { className: 'mo-form-row' }, h('span', { className: 'mo-control-label', title: t('settings.availabilityHint') }, t('settings.availability')),
+            h('button', { type: 'button', className: 'mo-switch', role: 'switch', 'aria-label': t('settings.availability'), 'aria-checked': settings.showAvailability, onClick: () => updateSettings({ showAvailability: !settings.showAvailability }) })), sortControl)),
         h('details', { className: 'mo-disclosure', 'data-settings-section': 'sizing' },
           h('summary', null, h('span', null, t('settings.advancedDisplay')), h('span', { className: 'mo-summary-value' }, settings.panelWidth + 'px · ' + settings.panelHeight + '%')),
           h('div', { className: 'mo-detail-grid' }, selectControl('panelWidth'), selectControl('panelHeight'))),
@@ -3381,7 +3575,7 @@ window.__ModuleLoader__.load({
             h('input', { ref: fileRef, type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': t('settings.import'), onChange: importFile }),
             importDraft ? h('div', { className: 'mo-confirm', 'aria-label': t('settings.importPreview') },
               h('strong', { className: 'mo-control-label' }, t('settings.importPreview')),
-              h('span', { className: 'mo-hint' }, t('settings.importSummary', { pins: importDraft.favorites.length, recents: importDraft.recents.length, aliases: Object.keys(importDraft.aliases).length, hidden: importDraft.hidden.length, collapsed: importDraft.collapsedSeries.length, sorts: Object.keys(importDraft.providerSorts).length })),
+              h('span', { className: 'mo-hint' }, t('settings.importSummary', { pins: importDraft.favorites.length, recents: importDraft.recents.length, aliases: Object.keys(importDraft.aliases).length, hidden: importDraft.hidden.length, avail: Object.keys(importDraft.availability).length, collapsed: importDraft.collapsedSeries.length, sorts: Object.keys(importDraft.providerSorts).length })),
               h('details', null, h('summary', null, t('settings.importPreferences')),
                 h('div', { className: 'mo-help' },
                   h('span', { className: 'mo-hint' }, t('settings.fontSize') + ': ' + importDraft.fontSize + ' · ' + t('settings.series') + ': ' + t(importDraft.groupSeries ? 'settings.on' : 'settings.off') + ' · ' + t('settings.sort') + ': ' + t('settings.' + { default: 'default', name: 'name', 'price-asc': 'asc', 'price-desc': 'desc' }[importDraft.sortOrder])),

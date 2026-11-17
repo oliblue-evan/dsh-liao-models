@@ -22,11 +22,14 @@ function readAsar(file) {
   } finally { closeSync(fd); }
 }
 
-test('真实 rc.2 加载器清理其他插件时，菜单和设置页样式保留且仍由各自生命周期清理', {
-  skip: existsSync(asar) ? false : 'Set DSH_ASAR to the exact rc.2 desktop app.asar',
+test('真实宿主加载器清理其他插件时，菜单和设置页样式保留且仍由各自生命周期清理', {
+  skip: existsSync(asar) ? false : 'Set DSH_ASAR to an installed DeepSeek Harness app.asar',
 }, async () => {
   const root = 'dsh/node_modules/@deepseek-ai/dsh-client-modules/';
-  assert.equal(JSON.parse(readAsar(root + 'package.json')).version, '0.2.1-rc.2');
+  // 校验对象是加载器契约（样式归属与生命周期清理），不是某个具体补丁版本：
+  // 宿主升级后只要仍是 0.2.x 的模块加载器就该继续跑，避免测试因版本号漂移而假失败。
+  const hostVersion = JSON.parse(readAsar(root + 'package.json')).version;
+  assert.match(hostVersion, /^0\.2\./, `unexpected host line: ${hostVersion}`);
   const prior = Object.fromEntries(['window', 'document', 'IS_REACT_ACT_ENVIRONMENT'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const env = createPluginEnv();

@@ -36,7 +36,7 @@ test('旧 panel 偏好迁移成 hover，置顶、别名、隐藏、字号保留'
   assert.ok(panel.textContent.includes('小模型'));
   panel.querySelector('[data-act="fav"]').click();
   const next = JSON.parse(env.window.localStorage.getItem(STORAGE));
-  assert.equal(next.mode, 'hover'); assert.equal(next.version, 6); assert.equal(next.aliases[modelKey], '小模型');
+  assert.equal(next.mode, 'hover'); assert.equal(next.version, 7); assert.equal(next.aliases[modelKey], '小模型');
 });
 
 test('厂商浮框的搜索不串到其他来源', async (t) => {

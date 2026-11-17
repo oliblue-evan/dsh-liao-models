@@ -32,7 +32,7 @@ test('旧置顶、最近、隐藏和别名迁移到宿主 ID，保留字号与�
   const { env, view, panel } = await setup({ state: { favorites: [oldA], recents: [oldA, oldB], hidden: [oldB], aliases: { [oldA]: '小闪' }, fontSize: 14 } });
   t.after(() => env.dispose());
   const next = stored(env);
-  assert.equal(next.version, 6);
+  assert.equal(next.version, 7);
   assert.deepEqual(next.favorites, [idKey('deepseek-account', 'DeepSeek-V4.1-Flash')]);
   assert.deepEqual(next.recents, [idKey('deepseek-account', 'DeepSeek-V4.1-Flash'), idKey('deepseek-account', 'DeepSeek-V4-Pro')]);
   assert.deepEqual(next.hidden, [idKey('deepseek-account', 'DeepSeek-V4-Pro')]);
