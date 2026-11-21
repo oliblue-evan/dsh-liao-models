@@ -258,7 +258,7 @@ test('★ 同名模型分属不同来源时，隐藏互不影响', async () => {
 
   openPanelViaHeading(env);
   panelOf(env).querySelector('[data-act="manage"]').click();
-  panelOf(env).querySelector('[data-act="manage-all"]').click();
+  panelOf(env).querySelector('[data-scope="all"]').click();
   const hideBtn = Array.from(panelOf(env).querySelectorAll('[data-act="hide"]'))
     .filter((b) => b.getAttribute('data-key') === moKey('来源Q','m'))[0];
   assert.ok(hideBtn, '应能找到「来源Q::m」的隐藏按钮');
@@ -369,7 +369,7 @@ test('★ L3：键盘/搜索期间临时取消隐藏，让内核索引与可见�
 
   openPanelViaHeading(env, view);
   panelOf(env).querySelector('[data-act="manage"]').click();
-  panelOf(env).querySelector('[data-act="manage-all"]').click();
+  panelOf(env).querySelector('[data-scope="all"]').click();
   Array.from(panelOf(env).querySelectorAll('[data-act="hide"]'))
     .filter((b) => b.getAttribute('data-key') === moKey('Q', 'b1'))[0]
     .click();
@@ -474,7 +474,7 @@ test('★ 键含引号/反斜杠/中文时仍能无损往返', async () => {
 
   openPanelViaHeading(env);
   panelOf(env).querySelector('[data-act="manage"]').click();
-  panelOf(env).querySelector('[data-act="manage-all"]').click();
+  panelOf(env).querySelector('[data-scope="all"]').click();
 
   const row = panelOf(env).querySelector('[data-act="choose"]');
   const key = row.getAttribute('data-key');

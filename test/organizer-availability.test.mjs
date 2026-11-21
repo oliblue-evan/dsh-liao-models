@@ -208,6 +208,34 @@ test('面板行显示圆点；整理视图里三态循环标记', async () => {
   env.dispose();
 });
 
+test('整理按手动标记筛选，圆点关闭时仍可搜索和更新筛选结果', async (t) => {
+  const goodKey = idKey('deepseek-account', 'DeepSeek-V4.1-Flash');
+  const badKey = idKey('deepseek-account', 'DeepSeek-V4-Pro');
+  const { env, view } = await setupMenu({ state: { version: 7, showAvailability: false, seriesState: 'collapsed', availability: { [goodKey]: 'ok', [badKey]: 'bad' } } });
+  t.after(() => env.dispose());
+  const panel = openPanelViaHeading(env, view);
+  panel.querySelector('[data-act="manage"]').click();
+  const filter = value => panel.querySelector('[data-filter="' + value + '"]');
+  const marks = () => Array.from(panel.querySelectorAll('[data-act="mark-avail"]'));
+  filter('none').click();
+  assert.deepEqual(marks().map(button => button.dataset.availState), ['none', 'none']);
+  assert.equal(marks()[0].closest('[hidden]'), null);
+  filter('ok').click();
+  assert.deepEqual(marks().map(button => button.dataset.key), [goodKey]);
+  assert.equal(panel.querySelector('.mo-avail'), null);
+  const mark = marks()[0];
+  mark.focus();
+  mark.click();
+  assert.equal(marks().length, 0);
+  assert.equal(env.document.activeElement, filter('ok'));
+  filter('bad').click();
+  assert.deepEqual(new Set(marks().map(button => button.dataset.key)), new Set([goodKey, badKey]));
+  const search = panel.querySelector('.mo-search');
+  search.value = 'deepseek pro';
+  search.dispatchEvent(new env.window.Event('input', { bubbles: true }));
+  assert.deepEqual(marks().map(button => button.dataset.key), [badKey]);
+});
+
 test('一个标记都没有时，面板不插槽、原生菜单不加缩进', async () => {
   const { env, view } = await setupMenu({ state: { version: 7 } });
   const panel = openPanelViaHeading(env, view);

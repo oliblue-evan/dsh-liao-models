@@ -83,6 +83,33 @@ test('厂商搜索后回车进入该厂商浮框，Esc 先清空厂商过滤', a
   assert.ok(view.sections.every((s) => !s.hasAttribute('data-mo-provider-filtered')));
 });
 
+test('一级菜单只搜索厂商，找不到厂商时回车留在搜索框', async (t) => {
+  const env = createPluginEnv(); t.after(() => env.dispose());
+  const view = mountModelMenu(env.document, defaultSpec());
+  await settle(env.window);
+  assert.equal(view.menu.querySelector('[data-mo-global-search]'), null);
+  type(env, view.searchInput, 'natsuki grok');
+  assert.equal(view.menu.hasAttribute('data-mo-empty-providers'), true);
+  view.searchInput.focus();
+  press(env, view.searchInput, 'Enter');
+  const panel = env.document.querySelector('#dsh-liao-models-panel');
+  assert.equal(panel.hidden, true);
+  assert.equal(view.searchInput.value, 'natsuki grok');
+  assert.equal(env.document.activeElement, view.searchInput);
+});
+
+test('小目录通过厂商打开模型浮框', async (t) => {
+  const smallEnv = createPluginEnv(); t.after(() => smallEnv.dispose());
+  const spec = defaultSpec();
+  spec.providers = spec.providers.slice(0, 1);
+  const smallView = mountModelMenu(smallEnv.document, spec);
+  await settle(smallEnv.window);
+  assert.ok(!smallView.searchInput);
+  assert.equal(smallView.menu.querySelector('[data-mo-global-search]'), null);
+  openPanelViaHeading(smallEnv, smallView);
+  assert.equal(smallEnv.document.querySelectorAll('#dsh-liao-models-panel [data-act="choose"]').length, 4);
+});
+
 test('插件卸载恢复原搜索属性、厂商显示与原生模型节点', async () => {
   const env = createPluginEnv();
   const view = mountModelMenu(env.document, defaultSpec());

@@ -50,7 +50,7 @@ test('悬浮后真实点击来源标题仍保持面板，不让非交互标题�
   assert.equal(env.document.activeElement, view.trigger);
 });
 
-test('整理默认限定当前来源，搜索含隐藏模型；全部来源入口扩大范围', async (t) => {
+test('整理时可在当前厂商和全局之间切换，保留关键词并包含隐藏模型', async (t) => {
   const { env, panel } = await setup();
   t.after(() => env.dispose());
   panel.querySelector('[data-act="manage"]').click();
@@ -61,10 +61,25 @@ test('整理默认限定当前来源，搜索含隐藏模型；全部来源入�
   assert.ok(panel.querySelector('[data-act="unhide"]'), '搜索应允许找到隐藏项并恢复');
   panel.querySelector('[data-act="unhide"]').click();
   assert.deepEqual(stateOf(env).hidden, []);
+  const local = panel.querySelector('[data-scope="local"]');
+  const global = panel.querySelector('[data-scope="all"]');
+  const search = panel.querySelector('.mo-search');
+  assert.equal(panel.querySelector('[data-act="manage-all"]'), null);
+  global.click();
+  assert.equal(search.value, 'DeepSeek-V4.1-Flash');
+  assert.equal(local.disabled, false);
+  assert.equal(global.getAttribute('aria-pressed'), 'true');
+  assert.equal(panel.querySelector('.mo-title').textContent, '全部模型');
   panel.querySelector('[data-act="clear-search"]').click();
-  panel.querySelector('[data-act="manage-all"]').click();
   assert.equal(panel.querySelectorAll('[data-act="alias"]').length, 32);
-  assert.equal(panel.querySelector('[data-act="manage-all"]').hidden, true);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    local.click();
+    assert.equal(local.getAttribute('aria-pressed'), 'true');
+    assert.equal(panel.querySelector('.mo-title').textContent, 'DeepSeek');
+    assert.equal(panel.querySelectorAll('[data-act="alias"]').length, 4);
+    global.click();
+    assert.equal(panel.querySelectorAll('[data-act="alias"]').length, 32);
+  }
 });
 
 test('厂商内搜索不重复来源，清空搜索和 Escape 保持面板与输入焦点', async (t) => {

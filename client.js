@@ -459,7 +459,7 @@ window.__ModuleLoader__.load({
      * @returns {string} 归一化结果。
      */
     function normalizeQuery(query) {
-      return typeof query === 'string' ? query.trim().toLowerCase() : '';
+      return typeof query === 'string' ? query.trim().toLowerCase().replace(/\s+/g, ' ') : '';
     }
 
     /**
@@ -482,21 +482,38 @@ window.__ModuleLoader__.load({
       return at === needle.length;
     }
 
-    /**
-     * 单条目标是否命中查询（同时看别名与原名）。
-     * @param {{key:string,label:string,raw:string}} entry - 条目标识。
-     * @param {Record<string,string>} aliases - 别名表。
-     * @param {string} query - 已归一化查询。
-     * @returns {boolean} 命中为 true。
-     */
     function matchesQuery(entry, aliases, query) {
-      if (query === '') return true;
-      const alias = resolveLabel(aliases, entry.key, '');
-      const haystacks = [String(entry.raw).toLowerCase(), String(alias).toLowerCase(), entryModelId(entry).toLowerCase()];
-      for (let i = 0; i < haystacks.length; i++) {
-        if (isSubsequence(haystacks[i], query)) return true;
+      return Number.isFinite(modelSearchScore(entry, aliases, normalizeQuery(query)));
+    }
+
+    function textSearchScore(text, term) {
+      if (text === term) return 0;
+      if (text.startsWith(term)) return 1;
+      if (text.includes(term)) return 2;
+      if (isSubsequence(text, term)) return 3;
+      return Infinity;
+    }
+
+    function modelSearchScore(entry, aliases, query) {
+      if (query === '') return 0;
+      const fields = [entry.raw, resolveLabel(aliases, entry.key, ''), entryModelId(entry)].map(normalizeQuery);
+      const provider = normalizeQuery(entry.provider);
+      const fullScore = Math.min(...fields.map(field => textSearchScore(field, query)));
+      if (fullScore < 3) return fullScore;
+      if (!query.includes(' ')) return Math.min(fullScore, provider.includes(query) ? 4 : Infinity);
+
+      const asWords = text => text.replace(/[-_/]+/g, ' ').replace(/\s+/g, ' ');
+      const orderedScore = Math.min(...fields.map(field => textSearchScore(asWords(field), asWords(query))));
+      if (orderedScore < 3) return 3 + orderedScore;
+
+      const terms = query.split(' ');
+      let total = 0;
+      for (const term of terms) {
+        const score = Math.min(...fields.map(field => textSearchScore(field, term)), provider.includes(term) ? 2 : Infinity);
+        if (!Number.isFinite(score)) return fullScore;
+        total += score;
       }
-      return false;
+      return 6 + total / terms.length;
     }
 
     /** Stable model IDs survive aliases and localized display labels. */
@@ -529,7 +546,7 @@ window.__ModuleLoader__.load({
       if (order === 'default') {
         if (!query) return list;
         const byKey = new Map(list.map(entry => [entry.key, entry]));
-        return rankEntries(list.map(entry => ({ key: entry.key, label: entry.label, raw: entry.name, modelId: entry.modelId })), aliases, query).map(entry => byKey.get(entry.key));
+        return rankEntries(list.map(entry => ({ key: entry.key, label: entry.label, raw: entry.name, modelId: entry.modelId, provider: entry.provider })), aliases, query).map(entry => byKey.get(entry.key));
       }
       return list.map((entry, index) => ({ entry, index })).sort(function (a, b) {
         let difference = 0;
@@ -544,13 +561,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 排序：完全命中 > 前缀命中 > 子串命中 > 子序列命中；同级保持原序（稳定）。
-     *
-     * 排序键解释（分数越小越靠前）：
-     *   0 —— 别名或原名与查询完全相同；
-     *   1 —— 别名或原名以查询开头；
-     *   2 —— 别名或原名包含查询；
-     *   3 —— 只满足子序列（模糊命中）。
+     * 按搜索匹配程度排序，同分保持原序。
      *
      * @param {Array<{key:string,label:string,raw:string}>} entries - 候选条目（应已按查询过滤过）。
      * @param {Record<string,string>} aliases - 别名表。
@@ -560,18 +571,9 @@ window.__ModuleLoader__.load({
     function rankEntries(entries, aliases, query) {
       const list = Array.isArray(entries) ? entries.slice() : [];
       if (list.length === 0) return [];
-      const q = normalizeQuery(query);
+      const normalized = normalizeQuery(query);
       const scored = list.map(function (entry, index) {
-        const probes = [resolveLabel(aliases, entry.key, '').toLowerCase(), String(entry.raw).toLowerCase(), entryModelId(entry).toLowerCase()];
-        let best = 3;
-        for (let i = 0; i < probes.length; i++) {
-          const probe = probes[i];
-          if (probe === '') continue;
-          if (q === '' || probe === q) best = Math.min(best, 0);
-          else if (probe.indexOf(q) === 0) best = Math.min(best, 1);
-          else if (probe.indexOf(q) >= 0) best = Math.min(best, 2);
-        }
-        return { key: entry.key, label: entry.label, raw: entry.raw, score: best, index: index };
+        return { key: entry.key, label: entry.label, raw: entry.raw, score: modelSearchScore(entry, aliases, normalized), index };
       });
       scored.sort(function (a, b) {
         if (a.score !== b.score) return a.score - b.score;
@@ -975,7 +977,7 @@ window.__ModuleLoader__.load({
         '#' + PANEL_ID + ' .mo-label-line{display:flex;align-items:center;gap:6px;min-width:0;}',
         '#' + PANEL_ID + ' .mo-label-line .mo-row-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
         '#' + PANEL_ID + ' .mo-alias-mark{flex:none;font-size:.85em;opacity:.5;font-weight:400;}',
-        '#' + PANEL_ID + ' .mo-filters{display:flex;gap:4px;flex-shrink:0;}',
+        '#' + PANEL_ID + ' .mo-filters{display:flex;gap:4px;flex-wrap:wrap;flex-shrink:0;}',
         '#' + PANEL_ID + ' .mo-filters[hidden],#' + PANEL_ID + ' .mo-alias-editor[hidden]{display:none;}',
         '#' + PANEL_ID + ' .mo-filters .mo-btn{font-size:.85em;}',
         '#' + PANEL_ID + ' .mo-alias-editor{display:flex;align-items:center;gap:6px;padding:6px 10px 10px;}',
@@ -998,7 +1000,7 @@ window.__ModuleLoader__.load({
         '#' + PANEL_ID + ' .mo-search-wrap{position:relative;display:flex;align-items:center;flex-shrink:0;}',
         '#' + PANEL_ID + ' .mo-search-wrap > .mo-icon{position:absolute;left:10px;color:var(--dsw-alias-label-tertiary,#9aa0a8);}',
         '#' + PANEL_ID + ' .mo-clear{position:absolute;right:5px;}',
-        '#' + PANEL_ID + ' .mo-clear[hidden],#' + PANEL_ID + ' .mo-all[hidden]{display:none;}',
+        '#' + PANEL_ID + ' .mo-clear[hidden]{display:none;}',
         '#' + PANEL_ID + ' .mo-search{',
         'box-sizing:border-box;width:100%;min-height:36px;padding:7px 36px 7px 34px;',
         'border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.2));',
@@ -1519,21 +1521,21 @@ window.__ModuleLoader__.load({
         panel.appendChild(el(doc, 'div', { class: 'mo-head' }, [
           el(doc, 'button', { class: 'mo-btn mo-iconbtn', type: 'button', title: '总览：置顶 · 最近 · 来源', 'aria-label': '模型总览', 'data-act': 'overview' }, [icon(doc, 'overview')]),
           titleEl, el(doc, 'span', { class: 'mo-summary' }),
-          el(doc, 'button', { class: 'mo-btn mo-all', type: 'button', text: '全部来源', title: '整理全部来源的模型', 'data-act': 'manage-all', hidden: true }),
           sortButton,
           el(doc, 'button', { class: 'mo-btn mo-iconbtn mo-managebtn', type: 'button', title: '整理：置顶 / 隐藏 / 别名', 'aria-label': '整理模型', 'data-act': 'manage' }, [icon(doc, 'manage'), el(doc, 'span', { class: 'mo-sr-only', text: '整理' })]),
           el(doc, 'button', { class: 'mo-btn mo-managebtn', type: 'button', text: '完成', 'data-act': 'manage-off', hidden: true }),
           el(doc, 'button', { class: 'mo-btn mo-iconbtn', type: 'button', title: '关闭', 'aria-label': '关闭模型面板', 'data-act': 'close' }, [icon(doc, 'close')]),
         ]));
-        searchInput = el(doc, 'input', { class: 'mo-search', type: 'text', placeholder: '搜索模型、别名或 ID…', 'aria-label': '搜索模型' });
+        searchInput = el(doc, 'input', { class: 'mo-search', type: 'text', placeholder: '搜索厂商、模型、别名或 ID…', 'aria-label': '搜索模型' });
         panel.appendChild(el(doc, 'div', { class: 'mo-search-wrap' }, [
           el(doc, 'div', { class: 'mo-scope', role: 'group', 'aria-label': '搜索范围' }, ['local', 'all'].map(function (scope) {
             return el(doc, 'button', { class: 'mo-btn', type: 'button', 'data-act': 'search-scope', 'data-scope': scope, 'aria-label': scope === 'all' ? '全部厂商' : '当前厂商', title: scope === 'all' ? '搜索全部厂商' : '搜索当前厂商', text: scope === 'all' ? '全局' : '厂商' });
           })), searchInput,
           el(doc, 'button', { class: 'mo-btn mo-iconbtn mo-clear', type: 'button', title: '清空搜索', 'aria-label': '清空搜索', 'data-act': 'clear-search', hidden: true }, [icon(doc, 'close')]),
         ]));
-        panel.appendChild(el(doc, 'div', { class: 'mo-filters', role: 'group', 'aria-label': '整理筛选', hidden: true }, ['all', 'pinned', 'hidden'].map(function (filter) {
-          return el(doc, 'button', { class: 'mo-btn', type: 'button', text: { all: '全部', pinned: '已置顶', hidden: '已隐藏' }[filter], 'data-act': 'manage-filter', 'data-filter': filter });
+        const filters = [['all', '全部'], ['pinned', '已置顶'], ['hidden', '已隐藏'], ['ok', '标记可用'], ['bad', '标记不可用'], ['none', '未标记']];
+        panel.appendChild(el(doc, 'div', { class: 'mo-filters', role: 'group', 'aria-label': '整理筛选', hidden: true }, filters.map(function ([filter, label]) {
+          return el(doc, 'button', { class: 'mo-btn', type: 'button', text: label, 'data-act': 'manage-filter', 'data-filter': filter });
         })));
         listEl = el(doc, 'div', { class: 'mo-list' }); footEl = el(doc, 'div', { class: 'mo-foot' });
         panel.append(listEl, footEl);
@@ -1912,9 +1914,9 @@ window.__ModuleLoader__.load({
           actions.push(el(doc, 'button', {
             class: 'mo-btn mo-rename mo-availbtn', type: 'button', text: availText,
             'data-avail-state': markAvail === 'ok' || markAvail === 'bad' ? markAvail : 'none',
-            title: '实测可用性：' + (markAvail === 'ok' ? '可用' : markAvail === 'bad' ? '不可用' : '未检测') + '（点击改为「'
-              + (nextAvail === 'ok' ? '可用' : nextAvail === 'bad' ? '不可用' : '未检测') + '」）',
-            'aria-label': '标记 ' + entry.label + ' 的实测可用性', 'data-act': 'mark-avail', 'data-key': entry.key,
+            title: '手动标记：' + (markAvail === 'ok' ? '可用' : markAvail === 'bad' ? '不可用' : '未标记') + '（点击改为「'
+              + (nextAvail === 'ok' ? '可用' : nextAvail === 'bad' ? '不可用' : '未标记') + '」）',
+            'aria-label': '标记 ' + entry.label + ' 的可用性', 'data-act': 'mark-avail', 'data-key': entry.key,
           }));
           actions.push(el(doc, 'button', {
             class: 'mo-btn' + (entry.hidden ? ' mo-restore' : ' mo-iconbtn'), type: 'button', title: entry.hidden ? '恢复显示' : '隐藏这个模型',
@@ -1985,9 +1987,13 @@ window.__ModuleLoader__.load({
         ]);
       }
 
-      function appendModelGroups(target, entries, providerIdentity, groupedProvider, global) {
+      function appendModelGroups(target, entries, providerIdentity, global, relevanceOrdered) {
         const families = new Map();
-        for (const entry of entries) {
+        const normalized = normalizeQuery(query);
+        const order = effectiveSort(state, providerIdentity);
+        const ordered = order === 'default' && !relevanceOrdered ? orderEntries(entries, order, normalized, state.aliases) : entries;
+        const revealMatches = normalized !== '' || (managing && manageFilter !== 'all');
+        for (const entry of ordered) {
           const family = state.groupSeries ? modelSeries(entry) : '';
           if (!families.has(family)) families.set(family, []);
           families.get(family).push(entry);
@@ -1996,25 +2002,36 @@ window.__ModuleLoader__.load({
           let container = target;
           if (family && !(global && families.size === 1)) {
             const key = JSON.stringify([providerIdentity, family]);
-            const collapsed = normalizeQuery(query) === '' && seriesCollapsed(key);
+            const collapsed = !revealMatches && seriesCollapsed(key);
             const group = el(doc, 'div', { class: 'mo-series', 'data-family': family });
-            const heading = el(doc, 'button', { class: 'mo-series-heading', type: 'button', 'data-act': 'series', 'data-key': key, 'aria-expanded': collapsed ? 'false' : 'true', disabled: normalizeQuery(query) !== '', title: normalizeQuery(query) !== '' ? '搜索时自动展开；清空搜索后可折叠' : '展开或折叠系列', 'aria-label': family + ' 系列，' + models.length + ' 个模型' }, [icon(doc, 'chevron', 'mo-chevron'), el(doc, 'span', { text: family }), el(doc, 'span', { class: 'mo-group-count', text: String(models.length) })]);
+            const heading = el(doc, 'button', { class: 'mo-series-heading', type: 'button', 'data-act': 'series', 'data-key': key, 'aria-expanded': collapsed ? 'false' : 'true', disabled: revealMatches, title: revealMatches ? '搜索或筛选时自动展开' : '展开或折叠系列', 'aria-label': family + ' 系列，' + models.length + ' 个模型' }, [icon(doc, 'chevron', 'mo-chevron'), el(doc, 'span', { text: family }), el(doc, 'span', { class: 'mo-group-count', text: String(models.length) })]);
             container = el(doc, 'div', { class: 'mo-series-models', hidden: collapsed });
             group.append(heading, container); target.appendChild(group);
           }
-          for (const entry of orderEntries(models, effectiveSort(state, providerIdentity), normalizeQuery(query), state.aliases)) container.appendChild(modelRow(entry, groupedProvider));
+          const sorted = order === 'default' ? models : orderEntries(models, order, normalized, state.aliases);
+          for (const entry of sorted) container.appendChild(modelRow(entry, true));
         }
       }
 
       function appendProviderGroups(entries, snapshot, global) {
+        const normalized = normalizeQuery(query);
+        const groups = new Map();
+        const relevanceOrdered = global && normalized !== '' && state.sortOrder === 'default';
+        const ordered = relevanceOrdered ? orderEntries(entries, 'default', normalized, state.aliases) : entries;
+        for (const entry of ordered) {
+          const identity = entry.providerIdentity || entry.provider;
+          if (!groups.has(identity)) groups.set(identity, []);
+          groups.get(identity).push(entry);
+        }
+        const providerByIdentity = new Map(snapshot.providers.map(provider => [provider.identity || provider.label, provider]));
         let count = 0;
-        for (const provider of snapshot.providers) {
-          const models = entries.filter(entry => entry.providerIdentity ? entry.providerIdentity === provider.identity : entry.provider === provider.label);
-          if (!models.length) continue;
+        for (const [identity, models] of groups) {
+          const provider = providerByIdentity.get(identity);
+          if (!provider) continue;
           count++;
           const group = el(doc, 'section', { class: global ? 'mo-result-provider' : 'mo-provider-models', 'aria-label': provider.label });
           if (global) group.appendChild(el(doc, 'div', { class: 'mo-provider-heading' }, [el(doc, 'span', { text: provider.label }), el(doc, 'span', { class: 'mo-group-count', text: String(models.length) })]));
-          appendModelGroups(group, models, provider.identity, true, global);
+          appendModelGroups(group, models, provider.identity, global, relevanceOrdered);
           listEl.appendChild(group);
         }
         return count;
@@ -2084,9 +2101,8 @@ window.__ModuleLoader__.load({
         const scrollTop = viewKey === previousView ? listEl.scrollTop : 0;
         previousView = viewKey;
         searchInput.value = query;
-        titleEl.title = openProvider === null ? '模型总览' : openProvider;
-        searchInput.placeholder = '搜索模型、别名或 ID…';
-        const currentSort = effectiveSort(state, openProviderIdentity || openProvider);
+        titleEl.title = searchAll ? '全部模型' : openProvider === null ? '模型总览' : openProvider;
+        const currentSort = effectiveSort(state, searchAll ? null : openProviderIdentity || openProvider);
         const sortLabel = { default: '默认顺序', name: '名称 A → Z', 'price-asc': '倍率 低 → 高', 'price-desc': '倍率 高 → 低' }[currentSort];
         panel.querySelector('.mo-sort-trigger').title = '排序：' + sortLabel + '（组内排序；倍率不等同实际费用）';
         panel.querySelector('.mo-sort-trigger').setAttribute('data-on', currentSort === 'default' ? '0' : '1');
@@ -2104,12 +2120,11 @@ window.__ModuleLoader__.load({
           else button.removeAttribute('data-on');
         });
         panel.querySelector('[data-act="clear-search"]').hidden = query.length === 0;
-        panel.querySelector('[data-act="manage-all"]').hidden = !managing || openProvider === null;
         listEl.textContent = '';
         footEl.textContent = '';
 
         if (titleEl !== null) {
-          titleEl.textContent = managing ? (openProvider === null ? '整理模型' : openProvider) : searchAll ? '全部模型' : openProvider === null ? '模型' : openProvider;
+          titleEl.textContent = managing && openProvider === null ? '整理模型' : searchAll ? '全部模型' : openProvider || '模型';
         }
 
         const manageButton = panel.querySelector('[data-act="manage"]');
@@ -2135,7 +2150,9 @@ window.__ModuleLoader__.load({
             if (!global && entry.provider !== openProvider) return false;
             if (managing && manageFilter === 'pinned' && !state.favorites.includes(entry.key)) return false;
             if (managing && manageFilter === 'hidden' && !state.hidden.includes(entry.key)) return false;
-            return !normalized || matchesQuery({ key: entry.key, raw: entry.name, modelId: entry.modelId }, state.aliases, normalized);
+            const availability = state.availability[entry.key] || 'none';
+            if (managing && ['ok', 'bad', 'none'].includes(manageFilter) && manageFilter !== availability) return false;
+            return !normalized || matchesQuery({ key: entry.key, raw: entry.name, modelId: entry.modelId, provider: entry.provider }, state.aliases, normalized);
           });
           const providers = appendProviderGroups(entries, snapshot, global);
           if (!entries.length) listEl.appendChild(el(doc, 'div', { class: 'mo-empty', text: normalized || managing ? '没有匹配的模型' : '这个来源没有可用模型' }));
@@ -2625,7 +2642,7 @@ window.__ModuleLoader__.load({
         sortMenu.hidden = true; panel.querySelector('.mo-sort-trigger').setAttribute('aria-expanded', 'false');
         if (act === 'sort-order') {
           const order = actNode.getAttribute('data-order');
-          const provider = openProviderIdentity || openProvider;
+          const provider = searchAll ? null : openProviderIdentity || openProvider;
           if (state.sortMode === 'provider' && provider) state.providerSorts = Object.assign({}, state.providerSorts, { [provider]: order });
           else state.sortOrder = order;
           saveState(); renderPanel(); panel.querySelector('.mo-sort-trigger').focus(); return;
@@ -2640,7 +2657,7 @@ window.__ModuleLoader__.load({
         if (act === 'series') {
           const key = actNode.getAttribute('data-key');
           // Search always reveals all matches; don't silently hide search hits.
-          if (normalizeQuery(query) !== '') return;
+          if (normalizeQuery(query) !== '' || (managing && manageFilter !== 'all')) return;
           if (state.seriesState === 'remember') { state.collapsedSeries = toggleInList(state.collapsedSeries, key, 256); saveState(); }
           else seriesOverrides.set(key, !seriesCollapsed(key));
           renderPanel();
@@ -2651,14 +2668,6 @@ window.__ModuleLoader__.load({
           managing = !managing;
           editingAlias = null;
           manageFilter = 'all';
-          renderPanel();
-          return;
-        }
-        if (act === 'manage-all') {
-          managing = true;
-          openProvider = null;
-          openProviderIdentity = null;
-          editingAlias = null;
           renderPanel();
           return;
         }
@@ -2706,6 +2715,7 @@ window.__ModuleLoader__.load({
         }
         if (act === 'mark-avail') {
           const restoreFocus = actNode === doc.activeElement;
+          const position = restoreFocus ? Array.from(panel.querySelectorAll('[data-act="mark-avail"]')).indexOf(actNode) : -1;
           const current = state.availability[key];
           // 三态循环：未检测 → 可用 → 不可用 → 未检测（删键，而不是存 ''）。
           // 删键很重要：normalizeState 只认 ok/bad，留空串会被直接丢掉，
@@ -2718,8 +2728,10 @@ window.__ModuleLoader__.load({
           if (menuEl !== null) applyHiddenFlags(snapshotOf(menuEl));
           renderPanel();
           if (restoreFocus) {
-            const buttons = panel.querySelectorAll('[data-act="mark-avail"]');
-            for (let i = 0; i < buttons.length; i++) if (buttons[i].getAttribute('data-key') === key) { buttons[i].focus({ preventScroll: true }); break; }
+            const buttons = Array.from(panel.querySelectorAll('[data-act="mark-avail"]')).filter(button => !button.closest('[hidden]'));
+            const next = buttons.find(button => button.getAttribute('data-key') === key)
+              || buttons[Math.min(position, buttons.length - 1)] || panel.querySelector('[data-act="manage-filter"][aria-pressed="true"]');
+            if (next) next.focus();
           }
           return;
         }
@@ -3076,7 +3088,7 @@ window.__ModuleLoader__.load({
       "settings.series": "按模型系列分组",
       "settings.seriesHint": "系列可折叠；搜索时自动展开，别名不改变归属。",
       "settings.availability": "显示可用性圆点",
-      "settings.availabilityHint": "绿点＝实测可用，红点＝实测不可用，无点＝未检测。标记由你或导入的记录提供，插件不会自行联网探测。在「整理」视图里可逐个标记。",
+      "settings.availabilityHint": "绿点＝标记可用，红点＝标记不可用，无点＝未标记。「整理」视图支持手动标记和按状态筛选。标记可随偏好导入。",
       "settings.availOk": "可用",
       "settings.availBad": "不可用",
       "settings.sort": "模型排序",
@@ -3106,7 +3118,7 @@ window.__ModuleLoader__.load({
       "settings.restored": "模型记录已恢复。",
       "settings.help": "搜索与整理怎么用",
       "settings.helpProvider": "菜单搜索找厂商；划过或点击厂商，打开该厂商的模型浮框。",
-      "settings.helpModels": "浮框可切换当前/全部厂商，搜索原名、别名或模型 ID。全局结果按厂商分层，搜索时展开命中的系列。",
+      "settings.helpModels": "在模型浮框内用「厂商 / 全局」切换搜索范围。可输入多个关键词匹配厂商、原名、别名或模型 ID。",
       "settings.helpManage": "在「整理」里置顶、隐藏和改名，用「已隐藏」筛选找回模型。",
       "settings.helpKeys": "搜索时按 Esc 先清空查询，再按一次关闭；方向键选择，回车确认。"
     };
@@ -3213,7 +3225,7 @@ window.__ModuleLoader__.load({
       "settings.series": "Group models by family",
       "settings.seriesHint": "Collapse families; searching reveals matches. Aliases keep their family.",
       "settings.availability": "Show availability dots",
-      "settings.availabilityHint": "Green dot = tested working, red dot = tested broken, no dot = untested. Marks come from you or an imported record; the plugin never probes the network. Mark models individually in the Organize view.",
+      "settings.availabilityHint": "Green means marked available, red means marked unavailable, and no dot means unmarked. Set or filter marks in Organize, or import them with your preferences.",
       "settings.availOk": "Working",
       "settings.availBad": "Broken",
       "settings.sort": "Model sorting",
@@ -3243,7 +3255,7 @@ window.__ModuleLoader__.load({
       "settings.restored": "Model records restored.",
       "settings.help": "Search and organize",
       "settings.helpProvider": "Search the menu for providers; hover or click a provider to open its models.",
-      "settings.helpModels": "Choose current or all providers; search names, aliases or model IDs. Global results keep provider headings and reveal matched families.",
+      "settings.helpModels": "Choose the search scope in the model panel and combine terms from provider names, model names, aliases, or IDs.",
       "settings.helpManage": "Use Organize to pin, hide or rename. The Hidden filter lets you restore models.",
       "settings.helpKeys": "Escape clears a query first, then closes. Use arrow keys to navigate and Enter to select."
     };

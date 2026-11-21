@@ -195,6 +195,18 @@ test('rankEntries 打分：完全命中 > 前缀 > 子串 > 子序列，且稳�
   assert.deepEqual(ranked.map((r) => r.score), [0, 1, 2, 3]);
 });
 
+test('多关键词搜索允许跨字段匹配，完整命中排在组合命中前面', () => {
+  const entry = { key: 'flash', raw: 'DeepSeek-V4-Flash', provider: 'Natsuki 网关', modelId: 'deepseek/flash-rc' };
+  const aliases = { flash: '日用' };
+  for (const query of ['deepseek flash', 'flash deepseek', 'natsuki   flash-rc', '日用 flash', 'dsv4f']) {
+    assert.equal(S.matchesQuery(entry, aliases, query), true, query);
+  }
+  assert.equal(S.matchesQuery(entry, aliases, 'different-gateway flash'), false);
+  const entries = [{ ...entry, key: 'vision', raw: 'DeepSeek-V4-Flash-Vision' }, entry, { key: 'exact', raw: 'DeepSeek Flash' }];
+  assert.equal(S.rankEntries(entries, aliases, 'deepseek flash')[0].key, 'exact');
+  assert.equal(S.rankEntries(entries, aliases, 'deepseek v4 flash')[0].key, 'flash');
+});
+
 test('rankEntries 空输入与同分稳定', () => {
   assert.deepEqual(S.rankEntries([], {}, 'a'), []);
   assert.deepEqual(S.rankEntries(null, {}, 'a'), []);

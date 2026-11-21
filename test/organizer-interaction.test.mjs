@@ -142,7 +142,7 @@ test('置顶持久化：重新打开菜单后仍在（localStorage 往返）', a
   await settle(env1.window);
   fire(env1.window, view1.sections[0].querySelector('[data-menu-group-heading]'), 'mouseover');
   panelOf(env1).querySelector('[data-act="manage"]').click();
-  panelOf(env1).querySelector('[data-act="manage-all"]').click();
+  panelOf(env1).querySelector('[data-scope="all"]').click();
   const fav = Array.from(panelOf(env1).querySelectorAll('[data-act="fav"]'))
     .filter((b) => b.getAttribute('data-key') === moKey('Natsuki 网关','grok-latest'))[0];
   fav.click();
@@ -313,7 +313,7 @@ test('列表模式下隐藏的模型不出现，置顶模型可在总览直接�
   const { env, view } = await setup();
   fire(env.window, view.sections[0].querySelector('[data-menu-group-heading]'), 'mouseover');
   panelOf(env).querySelector('[data-act="manage"]').click();
-  panelOf(env).querySelector('[data-act="manage-all"]').click();
+  panelOf(env).querySelector('[data-scope="all"]').click();
   // 置顶一个 Free 来源的模型
   Array.from(panelOf(env).querySelectorAll('[data-act="fav"]'))
     .filter((b) => b.getAttribute('data-key') === moKey('Free 模型','free-v4-pro'))[0]

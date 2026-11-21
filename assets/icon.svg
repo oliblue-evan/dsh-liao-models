@@ -1,8 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Model Menu Organizer">
-  <!-- 三条横线（菜单）＋ 一颗星（置顶）＋ 一个筛孔（整理），取"整理模型菜单"之意。 -->
-  <g fill="none" stroke="#4d6bfe" stroke-width="2.2" stroke-linecap="round">
-    <path d="M5 8h14M5 16h9M5 24h14"/>
-  </g>
-  <path d="M23.2 17.4l1.7 3.5 3.8.5-2.8 2.7.7 3.8-3.4-1.8-3.4 1.8.7-3.8-2.8-2.7 3.8-.5z"
-        fill="#4d6bfe"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="menu" x1="7" y1="7" x2="24" y2="27" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8DC2FF" />
+      <stop offset="1" stop-color="#4F66DE" />
+    </linearGradient>
+    <linearGradient id="star" x1="23" y1="18" x2="29" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A0F3E5" />
+      <stop offset="1" stop-color="#38A7CE" />
+    </linearGradient>
+  </defs>
+  <rect x="7" y="7.5" width="19.5" height="21" rx="3.6" fill="url(#menu)" />
+  <path d="M11.5 13h10.5m-10.5 5h7m-7 5h4.3" stroke="#EAF5FF" stroke-width="1.7" stroke-linecap="round" />
+  <path d="m24.9 18.6 1.6 3.5 3.8.5-2.8 2.6.7 3.8-3.3-1.9-3.4 1.9.7-3.8-2.7-2.6 3.8-.5z" fill="url(#star)" stroke="#2B5089" stroke-width=".75" stroke-linejoin="round" />
 </svg>

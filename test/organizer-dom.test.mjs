@@ -259,10 +259,10 @@ test('★ 回归：React 替换整个分组节点后，标记与折叠都能自�
 test('★ 不隐藏内核自带的搜索框（那是宿主功能，插件不该动）', async () => {
   const { env, view } = await setup();
   assert.ok(view.searchInput, '夹具里应有内核搜索框（模型数 > 4）');
-  const css = env.document.getElementById('dsh-liao-models-style').textContent;
-  // 早期版本用 .searchRow 隐藏它 —— 既匹配不上（哈希类名）又越界
-  assert.equal(/searchRow/.test(css), false, '注入的样式不该提及内核的搜索行');
-  assert.equal(/role="searchbox"/.test(css), false, '也不该按 role 隐藏搜索框');
+  const searchRow = view.searchInput.closest('.searchRow');
+  assert.notEqual(env.window.getComputedStyle(searchRow).display, 'none');
+  assert.notEqual(env.window.getComputedStyle(view.searchInput).display, 'none');
+  assert.equal(view.searchInput.hidden, false);
   env.dispose();
 });
 
