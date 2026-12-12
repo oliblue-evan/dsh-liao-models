@@ -15,6 +15,7 @@ async function setup(t,{catalog=groups}={}){
  const listeners=new Set();
  env.ctx.get=name=>name==='modelDirectories'?{catalog:{store:{getSnapshot:()=>({value:{groups:catalog}}),subscribe:cb=>{listeners.add(cb);return()=>listeners.delete(cb);}}}}:null;
  env.plugin.apply(env.ctx);const card=mountSettingsCard(env);await settle(env.window,60);
+ for(let n=0;n<40&&!card.container.querySelector('.mo-preview');n++)await settle(env.window,10);
  t.after(()=>{card.unmount();env.dispose();});return {env,card,root:card.container,listeners};
 }
 test('unified preview reacts to sorting, grouping and font, while defaults preserve all records',async t=>{

@@ -4,14 +4,14 @@
  * 【为什么需要】插件的面板挂在 `document.body`，而内核有两处**它自己的**逻辑
  * 会把「面板里的操作」误判成「用户离开了菜单」：
  *
- *   1. `closeOutside`：`document` 上**冒泡期**的 `mousedown`
+ *   1. `closeOutside`：`document` 上**冒泡期**的 `pointerdown` 与 `mousedown`
  *      —— 落点不在 rootRef / menuRef 内就 `setOpen(false)`；
  *   2. `onBlur`：根节点上的失焦处理
  *      —— `relatedTarget` 不在 rootRef / menuRef 内就 `close()`。
  *
- * 面板两者都不在，所以**真实用户点面板**（会触发 mousedown 与焦点转移）时，
- * 内核会把菜单关掉。只用 `.click()` 的测试看不见这件事 —— `.click()`
- * 既不派发 mousedown，也不移动焦点。这个模块把内核的行为如实地补上，
+ * 面板两者都不在，所以**真实用户点面板**（会触发 pointerdown/mousedown 与
+ * 焦点转移）时，内核会把菜单关掉。只用 `.click()` 的测试看不见这件事 ——
+ * `.click()` 不派发这些按下事件，也不移动焦点。这个模块把内核行为如实补上，
  * 好让测试能在 jsdom 里复现真实时序。
  */
 
@@ -35,7 +35,7 @@ export function attachKernelBehavior(document, view) {
     if (view.root.parentNode !== null) view.root.parentNode.removeChild(view.root);
   }
 
-  /** 复刻内核的 closeOutside（document 冒泡期 mousedown）。 */
+  /** 复刻内核的 closeOutside（document 冒泡期 pointerdown/mousedown）。 */
   function closeOutside(event) {
     if (view.root.contains(event.target) === true) return;
     if (view.menu.contains(event.target) === true) return;
@@ -52,6 +52,7 @@ export function attachKernelBehavior(document, view) {
     close('onBlur');
   }
 
+  document.addEventListener('pointerdown', closeOutside);
   document.addEventListener('mousedown', closeOutside);
   view.root.addEventListener('focusout', onBlur);
 
@@ -60,6 +61,7 @@ export function attachKernelBehavior(document, view) {
     closedBy: () => closedBy,
     /** 手动摘掉（测试收尾）。 */
     detach() {
+      document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('mousedown', closeOutside);
       view.root.removeEventListener('focusout', onBlur);
     },
@@ -67,7 +69,7 @@ export function attachKernelBehavior(document, view) {
 }
 
 /**
- * 模拟真实用户点击：mousedown → 焦点转移 → mouseup → click。
+ * 模拟真实用户点击：pointerdown → mousedown → 焦点转移 → mouseup → click。
  *
  * 与 `node.click()` 的关键差别是会派发 `mousedown` 并移动焦点 —— 正是这两件事
  * 会触发内核的 closeOutside / onBlur。
@@ -78,6 +80,7 @@ export function attachKernelBehavior(document, view) {
  */
 export function realClick(window, node, options = {}) {
   const init = { bubbles: true, cancelable: true, composed: true };
+  node.dispatchEvent(new window.Event('pointerdown', init));
   node.dispatchEvent(new window.MouseEvent('mousedown', init));
   // 默认动作：浏览器会在 mousedown 时把焦点移到可聚焦元素上
   const wantFocus = options.focus !== false;

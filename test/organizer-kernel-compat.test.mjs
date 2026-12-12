@@ -2,8 +2,8 @@
  * 与内核自身行为的兼容性 —— 这是真实浏览器里最容易翻车的一层。
  *
  * 只用 `.click()` 的测试会漏掉两件真实发生的事：
- *   1. 用户按下鼠标会派发 `mousedown`，而内核在 `document` 冒泡期监听它做
- *      `closeOutside`（落点不在 rootRef/menuRef 内就关菜单）；
+ *   1. 用户按下鼠标会派发 `pointerdown` 与 `mousedown`，而内核在 `document`
+ *      冒泡期监听它们做 `closeOutside`（落点不在 rootRef/menuRef 内就关菜单）；
  *   2. 焦点会移动，而内核根节点上的 `onBlur` 发现 relatedTarget 不在
  *      rootRef/menuRef 内也会 `close()`。
  * 面板挂在 `body`，这两条判定的答案都是「不在里面」—— 如果插件不主动屏蔽，
@@ -48,6 +48,20 @@ test('★ 关键：在面板里按下鼠标，内核的 closeOutside 不能关�
 
   assert.equal(kernel.isOpen(), true, '内核菜单不该被面板里的 mousedown 关掉（closedBy=' + kernel.closedBy() + '）');
   assert.equal(panelOf(env).hidden, false, '面板也应仍然打开');
+  kernel.detach();
+  env.dispose();
+});
+
+test('★ 0.3 回归：pointerdown 先于 mousedown，也不能关掉面板或菜单', async () => {
+  const { env, view, kernel } = await setupWithKernel();
+  hover(env.window, headingOf(view, 0));
+  const row = panelOf(env).querySelector('[data-act="choose"]');
+  assert.ok(row, '面板应有模型行');
+
+  row.dispatchEvent(new env.window.Event('pointerdown', { bubbles: true, cancelable: true, composed: true }));
+
+  assert.equal(kernel.isOpen(), true, 'pointerdown 不该让内核关掉菜单（closedBy=' + kernel.closedBy() + '）');
+  assert.equal(panelOf(env).hidden, false, 'pointerdown 不该让面板收起');
   kernel.detach();
   env.dispose();
 });

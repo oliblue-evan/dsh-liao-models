@@ -1119,8 +1119,8 @@ window.__ModuleLoader__.load({
         style.id = STYLE_ID;
         (doc.head || doc.documentElement).appendChild(style);
       }
-      // DSH claims unowned styles for the next materialized module, then removes
-      // them with that module. The instance token alone does not identify our package.
+      // 0.3 的渲染器只清理它按 meta().stylesheets 创建的样式；这张手写表的生命周期
+      // 由下面的实例令牌负责。data-plugin 仍用于宿主样式作用域识别。
       style.setAttribute('data-plugin', 'dsh-liao-models');
       style.setAttribute(STYLE_OWNER_ATTR, token);
       style.textContent = buildCss();
@@ -2429,6 +2429,32 @@ window.__ModuleLoader__.load({
         return { heading: heading, section: section, label: providerLabelOf(section) };
       }
 
+      /**
+       * 面板里的 pointerdown 必须在内核判定前拦住。
+       *
+       * 0.3 的模型菜单同时监听冒泡期的 `pointerdown` 与 `mousedown`；前者先发生。
+       * 只拦 mousedown 时，用户按下面板行的瞬间原生菜单已经被摘掉，随后 click
+       * 找不到真实模型按钮，表现为「面板关了，但模型没切换」。
+       *
+       * 这里只阻止事件继续传播，不在 pointerdown 上 preventDefault：真正的焦点
+       * 与文本选择默认动作仍交给后面的 mousedown 处理。
+       */
+      const onPointerDown = function (event) {
+        const target = event.target;
+        if (panel.contains(target)) {
+          event.stopPropagation();
+          return;
+        }
+        const ctx = headingContext(target);
+        if (ctx !== null) {
+          event.stopPropagation();
+          return;
+        }
+        if (panel.hidden) return;
+        if (menuEl !== null && menuEl.contains(target)) return;
+        closePanel();
+      };
+
       const onMouseDown = function (event) {
         const target = event.target;
         // 用户改用鼠标操作菜单 → 退出键盘导航状态，恢复折叠。
@@ -2845,6 +2871,7 @@ window.__ModuleLoader__.load({
         close(anchor) { if (settingsAnchor === anchor) closePanel(); },
       };
       settingsManager = managerBridge;
+      doc.addEventListener('pointerdown', onPointerDown, true);
       doc.addEventListener('mousedown', onMouseDown, true);
       doc.addEventListener('focusout', onFocusOut, true);
       doc.addEventListener('click', onTitleClick, true);
@@ -2949,6 +2976,7 @@ window.__ModuleLoader__.load({
         if (typeof unsubscribeCatalog === 'function') unsubscribeCatalog();
         if (timer !== null) win.clearTimeout(timer);
         observer.disconnect();
+        doc.removeEventListener('pointerdown', onPointerDown, true);
         doc.removeEventListener('mousedown', onMouseDown, true);
         doc.removeEventListener('focusout', onFocusOut, true);
         doc.removeEventListener('click', onTitleClick, true);

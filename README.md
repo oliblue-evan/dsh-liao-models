@@ -8,6 +8,14 @@
 > slide out a model panel on hover/click, and add favorites, recents, search,
 > aliases and hiding.
 
+### 0.10.1：DSH 0.3 与 React 19
+
+- 宿主兼容范围改为 `>=0.2.1-rc.2 <0.4.0-0`，接受 DSH `0.3.0-rc.1`，同时保留旧版 0.2 支持。
+- 对照 0.3.0-rc.1 的实际 `app.asar` 验证模型菜单仍提供 `role="menu"`、分组标题、`menuitemradio`、搜索框和 `aria-controls` 语义；设置槽与样式作用域不依赖旧 Slot 层级。
+- 客户端测试切到 React 19。0.3 的模块表不再按 `data-plugin` 全局扫样式，样式生命周期由渲染器记录和插件自身令牌分别管理；回归测试已按新边界更新。
+- 修复 0.3 模型菜单 `pointerdown` 外部关闭时序导致的静默失败：此前点面板模型行会关闭菜单，但模型没有切换。现在同时拦截捕获期 `pointerdown` 与 `mousedown`，并保留输入框、右键和原生菜单的原有行为。
+- 206 项测试通过，并已在真实 DSH 0.3.0-rc.1 Web 实例中验收菜单增强、实际模型切换、设置卡与「整理模型」浮层。
+
 ### 0.10.0：模型搜索、可用性与详情页
 
 - 一级菜单搜索厂商。模型浮框内可切换「厂商 / 全局」，整理时切换范围也会保留当前厂商和搜索词。
@@ -232,10 +240,10 @@ dsh plugin --profile desktop remove dsh-liao-models
 
 | 项目 | 版本 |
 |---|---|
-| 已验证内核 | **0.2.0-rc.2**（`@deepseek-ai/dsh`） |
-| 官方模型选择组件 | `@deepseek-ai/dsh-client-ui-model-selection` **0.2.0-rc.2** |
+| 已验证内核契约 | **0.3.0-rc.1**（`@deepseek-ai/dsh` 的实际 `app.asar`） |
+| 官方模型选择组件 | `@deepseek-ai/dsh-client-ui-model-selection` **0.3.0-rc.1** |
 | 分组原语 | `@deepseek-ai/dsh-client-ui-primitives` 的 `MenuGroup` |
-| 运行环境 | DSH Web GUI（Electron renderer） |
+| 运行环境 | DSH Web GUI（Electron renderer，React 19） |
 
 本插件增强的是 composer 的**模型面板**：
 
@@ -265,7 +273,7 @@ div[role="menu"][data-menu-material]        ← MenuSurface（外层；模型面
 node --test test/*.test.mjs
 ```
 
-测试分 8 个文件：
+测试分 20 个文件，关键覆盖如下：
 
 | 文件 | 覆盖 |
 |---|---|
@@ -276,11 +284,13 @@ node --test test/*.test.mjs
 | `test/organizer-state-reliability.test.mjs` | 稳定 ID、改名后重开、旧数据迁移与冲突保护、目录订阅、属性状态同步、编辑焦点、Esc 与计数范围 |
 | `test/organizer-provider-workflow.test.mjs` | 单一交互、两层搜索、输入事件隔离、旧偏好迁移、按需别名编辑、整理筛选与卸载恢复 |
 | `test/organizer-usability.test.mjs` | 直接置顶、按来源整理、隐藏项搜索恢复、键盘导航、输入法、滚动/焦点保留、置顶上限与浮层位置 |
-| `test/organizer-kernel-compat.test.mjs` | **内核兼容**：模拟内核自己的 `closeOutside`/`onBlur`，验证面板操作不会被判成「点在外面」；键盘导航与折叠的一致性；右键不被拦 |
+| `test/organizer-kernel-compat.test.mjs` | **内核兼容**：模拟内核自己的 `pointerdown`/`mousedown` `closeOutside` 与 `onBlur`，验证面板操作不会被判成「点在外面」；键盘导航与折叠的一致性；右键不被拦 |
 | `test/organizer-lifecycle.test.mjs` | **生命周期**：给 add/removeEventListener 打桩做**监听器对账**，dispose 后净增必须为 0 |
 | `test/organizer-audit-regressions.test.mjs` | **独立审计回归**：12 个来自对抗性审计的真实缺陷（节点被替换丢标记、跨标题双击误判、孤儿浮层、键碰撞、busy 时假记录、隐藏行被键盘选中、HMR 误删样式、防抖饿死等） |
 | `test/organizer-journey.test.mjs` | **用户旅程**：32 个模型的完整流程（折叠→滑出→选择→置顶→隐藏→别名→搜索→持久化→重开） |
 | `test/organizer-settings.test.mjs` | **设置卡**：注册契约（槽位/key/locale）、每个控件写偏好、**跨世界双向同步**、清空保留设置、确认框可取消、词典兜底 |
+| `test/organizer-style-ownership.test.mjs` | **宿主样式边界**：0.3 模块表不全局扫 `data-plugin`；模型菜单与设置卡样式仍由各自生命周期清理 |
+| `test/package-compatibility.test.mjs` | **兼容清单**：`engines.dsh`、peer/dev 范围、0.3.0-rc.1 声明、React 19 与客户端 inject |
 
 其中几条是**独立回归**（都对应开发中真实抓到的缺陷；`test/organizer-audit-regressions.test.mjs`
 一整组来自独立的对抗性审计，每个用例都先验证过修复前的错误行为）：
@@ -294,14 +304,14 @@ node --test test/*.test.mjs
 
 面板挂在 `document.body`，而内核有**它自己的**两处逻辑会把它当成「用户离开了菜单」：
 
-1. `closeOutside`：`document` **冒泡期**的 `mousedown`，落点不在 `rootRef`/`menuRef` 内就关闭菜单；
+1. `closeOutside`：`document` **冒泡期**的 `pointerdown` 与 `mousedown`，落点不在 `rootRef`/`menuRef` 内就关闭菜单；
 2. `onBlur`：根节点失焦，`relatedTarget` 不在 `rootRef`/`menuRef` 内就 `close()`。
 
 面板两者都不在，所以**真实用户一按面板，整个菜单就会消失**。
 
-只用 `.click()` 的测试**看不见**这件事 —— `.click()` 既不派发 `mousedown` 也不移动焦点。
+只用 `.click()` 的测试**看不见**这件事 —— `.click()` 既不派发按下事件也不移动焦点。
 所以 `test/kernel-behavior.mjs` 把内核的行为如实地补上，并用
-`realClick()`（mousedown → 焦点转移 → mouseup → click）驱动测试。
+`realClick()`（pointerdown → mousedown → 焦点转移 → mouseup → click）驱动测试。
 这组测试在修复前 **6/8 全红**，正是它逼出了下面这条实现要点。
 
 夹具保真套件读的是从内核 asar 里抽出的真实组件源码
@@ -317,9 +327,10 @@ node --test test/*.test.mjs
    只靠 CSS 选择器必然泄漏。判定见 `isModelMenuSignature`。
 3. **必须拦掉内核自己的「点在外面」与失焦判定。** 面板挂在 `body`，不在内核的
    `rootRef`/`menuRef` 内：
-   - 在 `document` **捕获期**的 `mousedown` 上 `stopPropagation()`，让它走不到内核的
-     `closeOutside`（冒泡期）；同时对非输入控件 `preventDefault()`，阻止默认的焦点转移，
-     避免触发内核 `onBlur`；
+   - 在 `document` **捕获期**的 `pointerdown` 与 `mousedown` 上 `stopPropagation()`，
+     让它们走不到内核的 `closeOutside`（冒泡期）。0.3 先派发 `pointerdown`，只拦
+     `mousedown` 会让原生模型按钮在 click 前就被摘掉；同时只在 `mousedown` 上对非输入
+     控件 `preventDefault()`，阻止默认的焦点转移，避免触发内核 `onBlur`；
    - 输入框必须放行默认动作（否则没法打字），它的失焦由 `document` 捕获期的
      `focusout` 兜住：relatedTarget 落在面板内就拦下。
    这两条不做，用户一碰面板菜单就没了 —— 而只用 `.click()` 的测试**测不出来**。
