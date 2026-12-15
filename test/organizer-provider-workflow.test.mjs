@@ -161,6 +161,31 @@ test('整理筛选已置顶与已隐藏，隐藏项可恢复且厂商计数跟�
   assert.equal(view.sections[0].querySelector('[data-menu-group-heading]').getAttribute('data-mo-badge'), '(4)');
 });
 
+test('整理筛选已改名，清空别名后退出该筛选', async (t) => {
+  const { env, panel } = await setup(); t.after(() => env.dispose());
+  panel.querySelector('[data-act="manage"]').click();
+  panel.querySelector('[data-act="edit-alias"]').click();
+  const input = env.document.activeElement;
+  assert.equal(input.dataset.act, 'alias');
+  type(env, input, '我的主力模型');
+  press(env, input, 'Enter');
+  const filter = panel.querySelector('[data-filter="aliased"]');
+  assert.equal(filter.textContent, '已改名');
+  filter.click();
+  assert.equal(filter.getAttribute('aria-pressed'), 'true');
+  assert.equal(panel.querySelectorAll('.mo-edit-row').length, 1);
+  assert.equal(panel.querySelector('.mo-row-name').textContent, '我的主力模型');
+  panel.querySelector('[data-act="edit-alias"]').click();
+  const clearing = env.document.activeElement;
+  type(env, clearing, '');
+  press(env, clearing, 'Enter');
+  assert.equal(panel.querySelectorAll('.mo-edit-row').length, 0);
+  assert.ok(panel.querySelector('.mo-empty'));
+  panel.querySelector('[data-filter="all"]').click();
+  assert.equal(panel.querySelectorAll('.mo-edit-row').length, 4);
+  assert.ok(!Array.from(panel.querySelectorAll('.mo-row-name')).some((node) => node.textContent === '我的主力模型'));
+});
+
 test('厂商搜索缩短菜单后仍贴着触发按钮，清空时按新高度重新定位', async (t) => {
   const { env, view } = await setup(); t.after(() => env.dispose());
   view.trigger.getBoundingClientRect = () => ({ top: 700, right: 900, width: 200, height: 28 });

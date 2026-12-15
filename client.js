@@ -1533,7 +1533,7 @@ window.__ModuleLoader__.load({
           })), searchInput,
           el(doc, 'button', { class: 'mo-btn mo-iconbtn mo-clear', type: 'button', title: '清空搜索', 'aria-label': '清空搜索', 'data-act': 'clear-search', hidden: true }, [icon(doc, 'close')]),
         ]));
-        const filters = [['all', '全部'], ['pinned', '已置顶'], ['hidden', '已隐藏'], ['ok', '标记可用'], ['bad', '标记不可用'], ['none', '未标记']];
+        const filters = [['all', '全部'], ['pinned', '已置顶'], ['hidden', '已隐藏'], ['aliased', '已改名'], ['ok', '标记可用'], ['bad', '标记不可用'], ['none', '未标记']];
         panel.appendChild(el(doc, 'div', { class: 'mo-filters', role: 'group', 'aria-label': '整理筛选', hidden: true }, filters.map(function ([filter, label]) {
           return el(doc, 'button', { class: 'mo-btn', type: 'button', text: label, 'data-act': 'manage-filter', 'data-filter': filter });
         })));
@@ -2150,6 +2150,7 @@ window.__ModuleLoader__.load({
             if (!global && entry.provider !== openProvider) return false;
             if (managing && manageFilter === 'pinned' && !state.favorites.includes(entry.key)) return false;
             if (managing && manageFilter === 'hidden' && !state.hidden.includes(entry.key)) return false;
+            if (managing && manageFilter === 'aliased' && entry.label === entry.name) return false;
             const availability = state.availability[entry.key] || 'none';
             if (managing && ['ok', 'bad', 'none'].includes(manageFilter) && manageFilter !== availability) return false;
             return !normalized || matchesQuery({ key: entry.key, raw: entry.name, modelId: entry.modelId, provider: entry.provider }, state.aliases, normalized);
@@ -3147,7 +3148,7 @@ window.__ModuleLoader__.load({
       "settings.help": "搜索与整理怎么用",
       "settings.helpProvider": "菜单搜索找厂商；划过或点击厂商，打开该厂商的模型浮框。",
       "settings.helpModels": "在模型浮框内用「厂商 / 全局」切换搜索范围。可输入多个关键词匹配厂商、原名、别名或模型 ID。",
-      "settings.helpManage": "在「整理」里置顶、隐藏和改名，用「已隐藏」筛选找回模型。",
+      "settings.helpManage": "在「整理」里置顶、隐藏和改名，用「已隐藏」找回模型，或用「已改名」集中查看自定义名称。",
       "settings.helpKeys": "搜索时按 Esc 先清空查询，再按一次关闭；方向键选择，回车确认。"
     };
     const EN = {
@@ -3284,7 +3285,7 @@ window.__ModuleLoader__.load({
       "settings.help": "Search and organize",
       "settings.helpProvider": "Search the menu for providers; hover or click a provider to open its models.",
       "settings.helpModels": "Choose the search scope in the model panel and combine terms from provider names, model names, aliases, or IDs.",
-      "settings.helpManage": "Use Organize to pin, hide or rename. The Hidden filter lets you restore models.",
+      "settings.helpManage": "Use Organize to pin, hide or rename. Hidden finds models to restore; Renamed lists custom names.",
       "settings.helpKeys": "Escape clears a query first, then closes. Use arrow keys to navigate and Enter to select."
     };
 

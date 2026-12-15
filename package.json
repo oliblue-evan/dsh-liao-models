@@ -1,6 +1,6 @@
 {
   "name": "dsh-liao-models",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "icon": "assets/icon.svg",
   "type": "module",
   "main": "index.js",
